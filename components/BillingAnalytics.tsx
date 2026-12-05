@@ -265,6 +265,41 @@ const BillingAnalytics: React.FC<BillingAnalyticsProps> = ({
     );
   };
 
+  // Escape a value for CSV: wrap in quotes if it contains comma, quote, or newline;
+  // double any internal quotes.
+  const escapeCsvValue = (value: string | number | boolean | Date | null | undefined): string => {
+    if (value === null || value === undefined) return "";
+    const str = String(value);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  // Export to CSV
+  const exportToCSV = () => {
+    const headers = ["Date", "Revenue (GHS)", "Payment Count"];
+    const rows = analyticsData.timeSeriesData.map((item) => [
+      escapeCsvValue(item.date),
+      escapeCsvValue(parseFloat(item.revenue.toFixed(2))),
+      escapeCsvValue(parseInt(item.count.toString())),
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map((row) => row.join(","))
+      .join("\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `billing-analytics-${timeRange}-${new Date().toISOString().split("T")[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(href);
+  };
+
   // Loading state
   if (loading) {
     return (

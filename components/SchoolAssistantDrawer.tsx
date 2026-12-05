@@ -145,6 +145,9 @@ const SchoolAssistantDrawer: React.FC<SchoolAssistantDrawerProps> = ({
       } else {
         setLastFailedQuestion(trimmed);
         saveUnansweredQuestion(trimmed);
+        // This code path is triggered by the 650ms timeout below,
+        // so it is always a timeout scenario.
+        const isTimeout = true;
         setMessages((current) => [
           ...current,
           {

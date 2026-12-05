@@ -54,7 +54,7 @@ const COLLECTION_LABELS: Record<string, string> = {
   finance_settings: "Finance Settings",
 };
 
-const ENTRY_STYLES: Record<BackupType, { badge: string; card: string }> = {
+const ENTRY_STYLES: Partial<Record<BackupType, { badge: string; card: string }>> = {
   manual: {
     badge: "bg-cyan-100 text-cyan-900",
     card:

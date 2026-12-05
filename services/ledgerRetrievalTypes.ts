@@ -1,4 +1,4 @@
-import type { StudentFeeLedger } from "./types";
+import type { StudentFeeLedger } from "../types";
 
 export interface LedgerSourceStatus {
   source: "primary" | "alternate";

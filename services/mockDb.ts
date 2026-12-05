@@ -4369,13 +4369,13 @@ const male = students.filter(s => s.gender === "Male").length;
     const sources = [
       {
         source: "primary" as const,
-        status: primaryError ? "failed" : "ok" as const,
+        status: (primaryError ? "failed" : "ok") as const,
         error: primaryError,
         recordCount: primary.length,
       },
       {
         source: "alternate" as const,
-        status: alternateError ? "failed" : "ok" as const,
+        status: (alternateError ? "failed" : "ok") as const,
         error: alternateError,
         recordCount: alternate.length,
       },
