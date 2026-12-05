@@ -2,72 +2,94 @@
 <img width="1200" height="475" alt="GHBanner" src="https://www.schoolmanagergh.com/logo.png" />
 </div>
 
-# School Manager GH - School Management System
+# School Manager GH
 
-A multi-tenant SaaS School Management System built with React (Vite), Firebase (Auth + Firestore), supporting multiple schools with Super Admin oversight.
+A multi-tenant SaaS school management platform built for private basic and preparatory schools in Ghana. School Manager GH helps administrators and teachers streamline daily operations, student and staff records, fee tracking, and parent communication in one centralized workspace.
 
-## Run Locally
+## Key Features
 
-**Prerequisites:** Node.js
+- **Multi-Tenant School Workspaces:** Isolated school configuration, academic term setup, and role-based access for administrators and teachers.
+- **Student & Staff Management:** Organize student profiles, class rosters, and teacher assignments cleanly.
+- **Fee & Billing Tracking:** Monitor tuition payments, balances, and subscription billing workflows (with payment integration support).
+- **Parent & Guardian Notifications:** Send timely updates and SMS notifications regarding school events and fees.
+- **Dedicated Dashboards:** Tailored views for school administrators and classroom teachers.
 
-1. Install dependencies:
-   `npm install`
-2. Create frontend env file:
-   - Copy `.env.example` to `.env.local`
-   - Fill in `VITE_FIREBASE_*` and `VITE_BACKEND_URL`
-3. Run the app:
-   `npm run dev`
+## Tech Stack
 
-## Firebase Setup
+- **Frontend:** Modern web UI (HTML/CSS/JavaScript / React & Tailwind CSS)
+- **Backend & Database:** Node.js / Express.js & Firebase (Firestore, Auth, Hosting)
+- **Payments & Messaging:** Paystack & SMS notification integration
 
-### Cloud Functions Deployment
+## Live Platform
 
-The project includes Firebase Cloud Functions for secure school and user creation.
+- **Website:** [https://www.schoolmanagergh.com](https://www.schoolmanagergh.com)
 
-1. Navigate to functions directory:
+## Getting Started
 
+1. Clone the repository:
    ```bash
-   cd functions
-   npm install
-   ```
+   git clone [https://github.com/Isaacski1/school-manager-gh.git](https://github.com/Isaacski1/school-manager-gh.git)
+   cd school-manager-gh
 
-2. Deploy functions:
+   Here is a clean, ready-to-paste `README.md` description tailored for **School Manager GH**. Adjust any stack or feature details to match your exact current repository setup.
 
+```markdown
+# School Manager GH
+
+A multi-tenant SaaS school management platform built for private basic and preparatory schools in Ghana. School Manager GH helps administrators and teachers streamline daily operations, student and staff records, fee tracking, and parent communication in one centralized workspace.
+
+## Key Features
+
+- **Multi-Tenant School Workspaces:** Isolated school configuration, academic term setup, and role-based access for administrators and teachers.
+- **Student & Staff Management:** Organize student profiles, class rosters, and teacher assignments cleanly.
+- **Fee & Billing Tracking:** Monitor tuition payments, balances, and subscription billing workflows (with payment integration support).
+- **Parent & Guardian Notifications:** Send timely updates and SMS notifications regarding school events and fees.
+- **Dedicated Dashboards:** Tailored views for school administrators and classroom teachers.
+
+## Tech Stack
+
+- **Frontend:** Modern web UI (HTML/CSS/JavaScript / React & Tailwind CSS)
+- **Backend & Database:** Node.js / Express.js & Firebase (Firestore, Auth, Hosting)
+- **Payments & Messaging:** Paystack & SMS notification integration
+
+## Live Platform
+
+- **Website:** [https://www.schoolmanagergh.com](https://www.schoolmanagergh.com)
+
+## Getting Started
+
+1. Clone the repository:
    ```bash
-   firebase deploy --only functions
-   ```
+   git clone [https://github.com/Isaacski1/school-manager-gh.git](https://github.com/Isaacski1/school-manager-gh.git)
+   cd school-manager-gh
 
-   Or deploy specific functions:
+```
 
-   ```bash
-   firebase deploy --only functions:createSchool,functions:createSchoolAdmin
-   ```
+2. Install dependencies:
+```bash
+npm install
 
-### Firestore Security Rules
+```
 
-Update your `firestore.rules` file with the provided multi-tenant isolation rules before deploying.
 
-## Features
+3. Configure your environment variables (`.env`) for Firebase, backend API endpoints, payments, and messaging services.
+4. Start the development server:
+```bash
+npm run dev
 
-- **Multi-tenant Architecture**: Each school operates in complete isolation
-- **Role-based Access Control**: Super Admin, School Admin, Teacher roles
-- **Super Admin Panel**: Create/manage schools, generate school admins
-- **School Management**: Students, teachers, attendance, assessments, reports
+```
 
-## Testing Checklist
 
-1. Create a super_admin user document manually in Firestore:
 
-   ```json
-   {
-     "fullName": "Super Admin",
-     "email": "super@noblecare.com",
-     "role": "super_admin",
-     "status": "active",
-     "createdAt": serverTimestamp()
-   }
-   ```
+## Author
 
+Built and maintained by **Isaac Krampah** (**Isaacski**).
+
+```
+
+<FollowUp label="Want me to expand this into a full README with architecture and setup sections?" query="Expand this School Manager GH GitHub README with detailed architecture, environment variables, and deployment instructions."/>
+
+```
 2. Login as super admin -> Access `/super-admin/schools`
 3. Create a new school -> Verify school document created
 4. Create school admin -> Verify user created and can login
