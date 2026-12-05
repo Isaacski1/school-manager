@@ -21,8 +21,19 @@ jobs:
       - run: npm run build
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
-
+      - run: npm test
+      - name: Check Firebase credentials
+        id: check_credentials
+        run: |
+          if [ -n "${FIREBASE_SA}" ]; then
+            echo "has_credentials=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_credentials=false" >> $GITHUB_OUTPUT
+          fi
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SCHOOL_MANAGER_GH }}
       - uses: FirebaseExtended/action-hosting-deploy@v0
+        if: ${{ steps.check_credentials.outputs.has_credentials == 'true' }}
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SCHOOL_MANAGER_GH }}
