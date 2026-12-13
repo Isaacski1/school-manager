@@ -1247,6 +1247,7 @@ const confirmTermReset = async () => {
         "Term Reset is permanently disabled while safe academic-term management is being introduced. Historical records are preserved.",
         { type: "error" },
       );
+      setShowTermResetModal(false);
       return;
   };
 
@@ -1943,7 +1944,6 @@ const confirmTermReset = async () => {
                         School Re-open Date
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
                         <DatePicker
                           value={config.schoolReopenDate}
                           onChange={(v) =>
@@ -1963,7 +1963,6 @@ const confirmTermReset = async () => {
                         Term Vacation Date
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
                         <DatePicker
                           value={config.vacationDate}
                           onChange={(v) =>
@@ -1982,7 +1981,6 @@ const confirmTermReset = async () => {
                         Next Term Begins
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
                         <DatePicker
                           value={config.nextTermBegins || ""}
                           onChange={(v) =>
@@ -2008,7 +2006,6 @@ const confirmTermReset = async () => {
                     </p>
                     <div className="mt-4 grid grid-cols-1 md:grid-cols-[180px_1fr_auto] gap-3 items-center">
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-amber-400 pointer-events-none" />
                         <DatePicker
                           value={newHolidayDate}
                           onChange={setNewHolidayDate}
@@ -2915,7 +2912,6 @@ const confirmTermReset = async () => {
                   Date
                 </label>
                 <div className="relative">
-                  <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
                   <DatePicker
                     required
                     value={noticeDate}
@@ -3131,35 +3127,31 @@ const confirmTermReset = async () => {
         </div>
       )}
 
-      {/* Term Reset Confirmation Modal */}
+      {/* Term Reset Disabled Modal */}
       {showTermResetModal && (
         <div className="fixed inset-0 bg-slate-900 bg-opacity-30 flex items-center justify-center z-50 transition-opacity duration-300">
           <div className="bg-white rounded-lg shadow-xl p-6 max-w-lg w-full mx-4 transform transition-all duration-300 scale-100">
             <div className="flex items-center mb-4">
               <AlertTriangle className="text-red-600 mr-3" size={32} />
               <h2 className="text-xl font-bold text-slate-800">
-                Confirm Term Reset
+                Term Reset Disabled
               </h2>
             </div>
             <div className="text-slate-600 mb-6 space-y-2">
               <p>
-                This will reset all data for the current term, but{" "}
-                <strong>keep core school setup</strong>. Are you sure you want
-                to proceed?
+                <strong>Term Reset is permanently disabled.</strong> No data
+                will be deleted, and historical records are preserved.
               </p>
               <ul className="list-disc list-inside text-sm space-y-1">
                 <li>
-                  <strong>RESET:</strong> Attendance, Assessments, Teacher
-                  Attendance, Notices, and all student Remarks.
+                  <strong>Preserved:</strong> Attendance records.
                 </li>
+                <li>Assessments and teacher attendance.</li>
+                <li>Notices and student remarks.</li>
                 <li>
-                  <strong>KEEP:</strong> Student Enrollment, Teacher Accounts,
-                  Class Subjects, and Timetables.
+                  Financial records, including payments and fee ledgers.
                 </li>
               </ul>
-              <p className="font-semibold text-red-700">
-                This action cannot be undone.
-              </p>
             </div>
             <div className="flex justify-end gap-3">
               <button
@@ -3172,7 +3164,7 @@ const confirmTermReset = async () => {
                 onClick={confirmTermReset}
                 className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
               >
-                Confirm Term Reset
+                Close
               </button>
             </div>
           </div>
