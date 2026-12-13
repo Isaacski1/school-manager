@@ -1,3 +1,4 @@
+import DatePicker from "../../components/common/DatePicker";
 import React, { useState, useEffect } from "react";
 import schoolLogo from "../../logo/apple-icon-180x180.png";
 import Layout from "../../components/Layout";
@@ -347,6 +348,9 @@ const [showDangerZone, setShowDangerZone] = useState(false);
     } catch (error: any) {
       console.error("Failed to save classes", error);
       showToast(error?.message || "Failed to save classes.", { type: "error" });
+      // Restore authoritative config so rejected transition-field values
+      // are not retained in the UI after a failed write.
+      await fetchConfig();
     } finally {
       setSavingClasses(false);
     }
@@ -562,6 +566,9 @@ const [showDangerZone, setShowDangerZone] = useState(false);
       showToast("Failed to save configuration. Please try again.", {
         type: "error",
       });
+      // Restore authoritative config so rejected transition-field values
+      // are not retained in the UI after a failed write.
+      await fetchConfig();
       setSavingConfig(false);
       
       logActivity({
@@ -629,6 +636,9 @@ const [showDangerZone, setShowDangerZone] = useState(false);
     } catch (error: any) {
       console.error("Failed to save notification settings", error);
       showToast("Failed to save notification settings.", { type: "error" });
+      // Restore authoritative config so rejected transition-field values
+      // are not retained in the UI after a failed write.
+      await fetchConfig();
     } finally {
       setSavingNotificationSettings(false);
     }
@@ -678,6 +688,9 @@ const [showDangerZone, setShowDangerZone] = useState(false);
       showToast("Failed to add holiday. Please try again.", {
         type: "error",
       });
+      // Restore authoritative config so rejected transition-field values
+      // are not retained in the UI after a failed write.
+      await fetchConfig();
       await logActivity({
         schoolId,
         actorUid: user?.id || null,
@@ -727,6 +740,9 @@ const [showDangerZone, setShowDangerZone] = useState(false);
       showToast("Failed to remove holiday. Please try again.", {
         type: "error",
       });
+      // Restore authoritative config so rejected transition-field values
+      // are not retained in the UI after a failed write.
+      await fetchConfig();
       await logActivity({
         schoolId,
         actorUid: user?.id || null,
@@ -1120,12 +1136,7 @@ const [showDangerZone, setShowDangerZone] = useState(false);
     if (!subjectToDeleteName || !selectedClassId) return;
     setShowDeleteSubjectModal(false);
     try {
-      const targetClassIds = getGroupClassIds(selectedClassId);
-      await Promise.all(
-        targetClassIds.map((classId) =>
-          db.deleteSubject(classId, subjectToDeleteName, schoolId),
-        ),
-      );
+      await db.deleteSubject(selectedClassId, subjectToDeleteName, schoolId);
       fetchSubjects();
       showToast(`Subject "${subjectToDeleteName}" deleted successfully!`, {
         type: "success",
@@ -1174,17 +1185,12 @@ const [showDangerZone, setShowDangerZone] = useState(false);
   const saveEditSubject = async () => {
     if (!editingSubject || !editingSubject.current.trim() || !selectedClassId)
       return;
-    const targetClassIds = getGroupClassIds(selectedClassId);
     try {
-      await Promise.all(
-        targetClassIds.map((classId) =>
-          db.updateSubject(
-            classId,
-            editingSubject.original,
-            editingSubject.current.trim(),
-            schoolId,
-          ),
-        ),
+      await db.updateSubject(
+        selectedClassId,
+        editingSubject.original,
+        editingSubject.current.trim(),
+        schoolId,
       );
       setEditingSubject(null);
       fetchSubjects();
@@ -1230,324 +1236,19 @@ const [showDangerZone, setShowDangerZone] = useState(false);
     setShowTermResetModal(true);
   };
 
-  const withTimeout = async (
-    promise: Promise<any>,
-    ms: number,
-    label = "operation",
-  ): Promise<any> => {
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(
-        () => reject(new Error(`${label} timed out after ${ms / 1000}s`)),
-        ms,
-      );
-    });
-
-    try {
-      return await Promise.race([promise, timeoutPromise]);
-    } finally {
-      if (timeoutHandle) clearTimeout(timeoutHandle);
-    }
-  };
-
-  const withRetry = async (
-    operation: () => Promise<any>,
-    label = "operation",
-    retries = 3,
-    baseDelayMs = 3000,
-  ): Promise<any> => {
-    let attempt = 0;
-    while (true) {
-      try {
-        return await operation();
-      } catch (error: any) {
-        const message = String(error?.message || error || "");
-        const isTransient =
-          message.includes("timed out") ||
-          message.includes("network") ||
-          message.includes("QUIC") ||
-          message.includes("unavailable") ||
-          message.includes("degraded");
-        if (!isTransient || attempt >= retries) {
-          throw error;
-        }
-        const delay = baseDelayMs * 2 ** attempt;
-        console.warn(
-          `${label} attempt ${attempt + 1} failed: ${message}. Retrying in ${delay}ms...`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        attempt += 1;
-      }
-    }
-  };
-
-  const deleteCollectionInBatches = async (
-    collectionName: string,
-    onProgress?: (label: string) => void,
-  ) => {
-    const collectionRef = collection(firestore, collectionName);
-    const batchSize = 200;
-    const queryConstraints = [
-      where("schoolId", "==", schoolId),
-      limit(batchSize),
-    ];
-
-    onProgress?.(`Deleting ${collectionName}...`);
-
-    const operation = async () => {
-      let firstSnapshot = await withTimeout(
-        getDocs(query(collectionRef, ...queryConstraints)),
-        180000,
-        `Loading ${collectionName}`,
-      );
-      if (firstSnapshot.empty) return;
-
-      const deleteBatch = async (snapshot: any) => {
-        const batch = writeBatch(firestore);
-        snapshot.docs.forEach((docSnap: any) => batch.delete(docSnap.ref));
-        return withTimeout(
-          batch.commit(),
-          180000,
-          `Committing ${collectionName}`,
-        );
-      };
-
-      let cursor = firstSnapshot;
-      let pendingCommit = deleteBatch(cursor);
-
-      while (true) {
-        const nextSnapshot = await withTimeout(
-          getDocs(query(collectionRef, ...queryConstraints)),
-          180000,
-          `Loading next ${collectionName} batch`,
-        );
-        if (nextSnapshot.empty) break;
-
-        await pendingCommit;
-        pendingCommit = deleteBatch(nextSnapshot);
-        cursor = nextSnapshot;
-      }
-
-      await pendingCommit;
-    };
-
-    await withRetry(operation, `Deleting ${collectionName}`, 3, 3000);
-  };
-
-  const deleteSchoolSubcollectionInBatches = async (
-    collectionName: string,
-    onProgress?: (label: string) => void,
-  ) => {
-    const collectionRef = collection(
-      firestore,
-      "schools",
-      schoolId,
-      collectionName,
-    );
-    const batchSize = 200;
-
-    onProgress?.(`Deleting schools/${schoolId}/${collectionName}...`);
-
-    const operation = async () => {
-      let firstSnapshot = await withTimeout(
-        getDocs(query(collectionRef, limit(batchSize))),
-        180000,
-        `Loading ${collectionName}`,
-      );
-      if (firstSnapshot.empty) return;
-
-      const deleteBatch = async (snapshot: any) => {
-        const batch = writeBatch(firestore);
-        snapshot.docs.forEach((docSnap: any) => batch.delete(docSnap.ref));
-        return withTimeout(
-          batch.commit(),
-          180000,
-          `Committing ${collectionName}`,
-        );
-      };
-
-      let cursor = firstSnapshot;
-      let pendingCommit = deleteBatch(cursor);
-
-      while (true) {
-        const nextSnapshot = await withTimeout(
-          getDocs(query(collectionRef, limit(batchSize))),
-          180000,
-          `Loading next ${collectionName} batch`,
-        );
-        if (nextSnapshot.empty) break;
-
-        await pendingCommit;
-        pendingCommit = deleteBatch(nextSnapshot);
-        cursor = nextSnapshot;
-      }
-
-      await pendingCommit;
-    };
-
-    await withRetry(
-      operation,
-      `Deleting schools/${schoolId}/${collectionName}`,
-      3,
-      3000,
-    );
-  };
 
 const confirmTermReset = async () => {
+      // Term Reset is permanently disabled while safe academic-term
+      // management is being introduced. Historical records (attendance,
+      // assessments, payments, ledgers, fee ledgers, etc.) must not be
+      // deleted by this operation. The destructive implementation has been
+      // removed; only the disabled response remains for any UI entry point.
+      showToast(
+        "Term Reset is permanently disabled while safe academic-term management is being introduced. Historical records are preserved.",
+        { type: "error" },
+      );
       setShowTermResetModal(false);
-      setTermResetting(true);
-      setIsEntertainmentVisible(true);
-      setResetProgress("Starting term reset...");
-
-      const safetyTimeoutMs = 15 * 60 * 1000;
-      const safetyTimeoutHandle = setTimeout(() => {
-        setIsEntertainmentVisible(false);
-        setTermResetting(false);
-        setResetProgress("");
-        showToast(
-          "Term reset is taking longer than expected. Please refresh and try again, or contact support if the issue persists.",
-          { type: "error" },
-        );
-      }, safetyTimeoutMs);
-
-      const failedCollections: string[] = [];
-      try {
-       if (canUseBackups) {
-         setResetProgress("Creating backup...");
-         try {
-           await withTimeout(
-             db.createTermBackup(
-               config,
-               config.currentTerm,
-               config.academicYear,
-             ),
-             180000,
-             "Creating term backup",
-           );
-          } catch (backupError) {
-            console.warn("Backup skipped:", backupError);
-            const message = String(
-              (backupError as any)?.message || backupError || "",
-            );
-            if (message.includes("permission") || message.includes("timed out")) {
-              showToast(
-                "Term backup could not be created due to permissions or timeout. Term reset will still proceed, but recovery may be limited.",
-                { type: "error" },
-              );
-            }
-          }
-       }
-
-       const collectionsToDelete = [
-         "attendance",
-         "assessments",
-         "teacher_attendance",
-         "notices",
-         "student_remarks",
-         "admin_remarks",
-         "student_skills",
-         "admin_notifications",
-         "payments",
-         "student_ledgers",
-       ];
-
-       const schoolSubcollectionsToDelete = [
-         "payments",
-         "feeLedgers",
-       ];
-
-       for (const colName of collectionsToDelete) {
-         try {
-           setResetProgress(`Deleting ${colName}...`);
-           await deleteCollectionInBatches(colName, setResetProgress);
-         } catch (colError) {
-           console.error(`Failed to delete ${colName}:`, colError);
-           failedCollections.push(colName);
-         }
-       }
-
-       for (const colName of schoolSubcollectionsToDelete) {
-         try {
-           setResetProgress(
-             `Deleting schools/${schoolId}/${colName}...`,
-           );
-           await deleteSchoolSubcollectionInBatches(
-             colName,
-             setResetProgress,
-           );
-         } catch (colError) {
-           console.error(
-             `Failed to delete schools/${schoolId}/${colName}:`,
-             colError,
-           );
-           failedCollections.push(`schools/${schoolId}/${colName}`);
-         }
-       }
-
-       setResetProgress("Resetting configurations...");
-       const schoolConfigRef = doc(firestore, "settings", schoolId);
-       await setDoc(
-         schoolConfigRef,
-         {
-           schoolReopenDate: "",
-           vacationDate: "",
-           nextTermBegins: "",
-         },
-         { merge: true },
-       );
-
-       if (failedCollections.length > 0) {
-         showToast(
-           `Term reset completed with warnings. Some collections could not be fully cleared: ${failedCollections.join(", ")}. Please retry or contact support.`,
-           { type: "error" },
-         );
-       } else {
-         showToast("Term data reset successfully!", { type: "success" });
-       }
-
-       await logActivity({
-         schoolId,
-         actorUid: user?.id || null,
-         actorRole: user?.role || null,
-         eventType: "term_reset",
-         entityId: schoolId,
-         meta: {
-           status: failedCollections.length === 0 ? "success" : "partial",
-           module: "System Settings",
-           failedCollections,
-           actorName: user?.fullName || "",
-         },
-       });
-
-       setTimeout(() => {
-         window.location.replace(window.location.href);
-       }, 500);
-} catch (error: any) {
-       console.error("Term Reset error:", error);
-       showToast(
-         `Term Reset Failed: ${error.message}`,
-         { type: "error" },
-       );
-       setIsEntertainmentVisible(false);
-       await logActivity({
-         schoolId,
-         actorUid: user?.id || null,
-         actorRole: user?.role || null,
-         eventType: "term_reset_failed",
-         entityId: schoolId,
-         meta: {
-           status: "failed",
-           module: "System Settings",
-           error: error?.message || "Unknown error",
-           actorName: user?.fullName || "",
-         },
-       });
-} finally {
-       clearTimeout(safetyTimeoutHandle);
-       setIsEntertainmentVisible(false);
-       setTermResetting(false);
-       setResetProgress("");
-     }
+      return;
   };
 
   const reportCardSettings =
@@ -2243,17 +1944,16 @@ const confirmTermReset = async () => {
                         School Re-open Date
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
-                        <input
-                          type="date"
+                        <DatePicker
                           value={config.schoolReopenDate}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             setConfig({
                               ...config,
-                              schoolReopenDate: e.target.value,
+                              schoolReopenDate: v,
                             })
                           }
-                          className="w-full border border-slate-200 pl-10 pr-3 py-2.5 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-emerald-200 outline-none"
+                          ariaLabel="School Re-open Date"
+                          className="rounded-xl"
                         />
                       </div>
                     </div>
@@ -2263,17 +1963,16 @@ const confirmTermReset = async () => {
                         Term Vacation Date
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
-                        <input
-                          type="date"
+                        <DatePicker
                           value={config.vacationDate}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             setConfig({
                               ...config,
-                              vacationDate: e.target.value,
+                              vacationDate: v,
                             })
                           }
-                          className="w-full border border-slate-200 pl-10 pr-3 py-2.5 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-emerald-200 outline-none"
+                          ariaLabel="Term Vacation Date"
+                          className="rounded-xl"
                         />
                       </div>
                     </div>
@@ -2282,17 +1981,16 @@ const confirmTermReset = async () => {
                         Next Term Begins
                       </label>
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
-                        <input
-                          type="date"
+                        <DatePicker
                           value={config.nextTermBegins || ""}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             setConfig({
                               ...config,
-                              nextTermBegins: e.target.value,
+                              nextTermBegins: v,
                             })
                           }
-                          className="w-full border border-slate-200 pl-10 pr-3 py-2.5 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-emerald-200 outline-none"
+                          ariaLabel="Next Term Begins"
+                          className="rounded-xl"
                         />
                       </div>
                     </div>
@@ -2308,12 +2006,11 @@ const confirmTermReset = async () => {
                     </p>
                     <div className="mt-4 grid grid-cols-1 md:grid-cols-[180px_1fr_auto] gap-3 items-center">
                       <div className="relative">
-                        <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-amber-400 pointer-events-none" />
-                        <input
-                          type="date"
+                        <DatePicker
                           value={newHolidayDate}
-                          onChange={(e) => setNewHolidayDate(e.target.value)}
-                          className="w-full border border-amber-200 pl-10 pr-3 py-2.5 rounded-xl bg-white text-slate-800 focus:ring-2 focus:ring-amber-200 outline-none"
+                          onChange={setNewHolidayDate}
+                          ariaLabel="Holiday Date"
+                          className="rounded-xl"
                         />
                       </div>
                       <input
@@ -3215,13 +2912,12 @@ const confirmTermReset = async () => {
                   Date
                 </label>
                 <div className="relative">
-                  <Calendar className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
-                  <input
-                    type="date"
+                  <DatePicker
                     required
-                    className="w-full border border-slate-200 pl-10 pr-3 py-2.5 rounded-xl focus:ring-2 focus:ring-emerald-200 outline-none text-sm"
                     value={noticeDate}
-                    onChange={(e) => setNoticeDate(e.target.value)}
+                    onChange={setNoticeDate}
+                    ariaLabel="Date"
+                    className="rounded-xl text-sm"
                   />
                 </div>
               </div>
@@ -3431,35 +3127,31 @@ const confirmTermReset = async () => {
         </div>
       )}
 
-      {/* Term Reset Confirmation Modal */}
+      {/* Term Reset Disabled Modal */}
       {showTermResetModal && (
         <div className="fixed inset-0 bg-slate-900 bg-opacity-30 flex items-center justify-center z-50 transition-opacity duration-300">
           <div className="bg-white rounded-lg shadow-xl p-6 max-w-lg w-full mx-4 transform transition-all duration-300 scale-100">
             <div className="flex items-center mb-4">
               <AlertTriangle className="text-red-600 mr-3" size={32} />
               <h2 className="text-xl font-bold text-slate-800">
-                Confirm Term Reset
+                Term Reset Disabled
               </h2>
             </div>
             <div className="text-slate-600 mb-6 space-y-2">
               <p>
-                This will reset all data for the current term, but{" "}
-                <strong>keep core school setup</strong>. Are you sure you want
-                to proceed?
+                <strong>Term Reset is permanently disabled.</strong> No data
+                will be deleted, and historical records are preserved.
               </p>
               <ul className="list-disc list-inside text-sm space-y-1">
                 <li>
-                  <strong>RESET:</strong> Attendance, Assessments, Teacher
-                  Attendance, Notices, and all student Remarks.
+                  <strong>Preserved:</strong> Attendance records.
                 </li>
+                <li>Assessments and teacher attendance.</li>
+                <li>Notices and student remarks.</li>
                 <li>
-                  <strong>KEEP:</strong> Student Enrollment, Teacher Accounts,
-                  Class Subjects, and Timetables.
+                  Financial records, including payments and fee ledgers.
                 </li>
               </ul>
-              <p className="font-semibold text-red-700">
-                This action cannot be undone.
-              </p>
             </div>
             <div className="flex justify-end gap-3">
               <button
@@ -3472,7 +3164,7 @@ const confirmTermReset = async () => {
                 onClick={confirmTermReset}
                 className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
               >
-                Confirm Term Reset
+                Close
               </button>
             </div>
           </div>
