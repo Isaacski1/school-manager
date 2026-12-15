@@ -3355,6 +3355,7 @@ const allowPaystackTestMode = () => String(process.env.PAYSTACK_ALLOW_TEST_MODE 
 const paystackConfigReady = () => Boolean(PAYSTACK_SECRET_KEY) && (isLivePaystackSecret() || allowPaystackTestMode());
 const paystackWebhookConfigReady = () => Boolean(PAYSTACK_WEBHOOK_SECRET);
 
+const APP_VERSION = process.env.APP_VERSION || "1.0.0";
 const APP_ENV = process.env.APP_ENV || "development";
 const SUPERADMIN_NVIDIA_API_KEY = String(
   process.env.NVIDIA_API_KEY || "",
