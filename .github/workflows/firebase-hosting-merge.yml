@@ -5,26 +5,51 @@ on:
     branches:
       - main
 
-jobs:
-  build_and_deploy:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+concurrency:
+  group: production-deploy
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  build_and_test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-
-      - run: npm install --legacy-peer-deps
+      - run: npm ci --legacy-peer-deps
+      - run: npm test
       - run: npm run typecheck
       - run: npm run build
-        env:
-          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
-
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: actions/upload-artifact@v4
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          name: hosting-dist
+          path: dist/
+
+  deploy_production:
+    needs: build_and_test
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosting-dist
+          path: dist/
+      - run: |
+          git fetch origin main
+          CURRENT_MAIN_SHA=$(git rev-parse origin/main)
+          if [ "${{ github.sha }}" != "$CURRENT_MAIN_SHA" ]; then
+            echo "Stale commit: ${{ github.sha }} is behind main ($CURRENT_MAIN_SHA). Aborting deployment."
+            exit 1
+          fi
+      - uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a
+        with:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SCHOOL_MANAGER_GH }}
+          firebaseToolsVersion: '15.39.0'
           channelId: live
           projectId: school-manager-gh
