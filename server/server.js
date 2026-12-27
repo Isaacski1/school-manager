@@ -456,6 +456,8 @@ const LOCAL_DEV_ORIGINS = [
 const PRODUCTION_APP_ORIGINS = [
   "https://schoolmanagergh.com",
   "https://www.schoolmanagergh.com",
+  "https://school-manager-gh.web.app",
+  "https://school-manager-gh.firebaseapp.com",
 ];
 
 const PRODUCTION_APP_ORIGIN_REGEXES = [
