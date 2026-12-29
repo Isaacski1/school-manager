@@ -11,6 +11,7 @@
  */
 
 import crypto from "crypto";
+import { allocate, UNALLOCATED_FEE_ID } from "../services/feeAllocation.js";
 
 export const PAYMENT_RECORD_SOURCE = "paystack_verified_server";
 
@@ -74,6 +75,120 @@ export class PaymentVerificationError extends Error {
 
 const sanitizeReference = (raw) =>
   String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+
+const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+const normalizeTerm = (term) => {
+  const match = String(term || "").match(/^Term\s*(\d+)$/i);
+  return match ? `Term ${match[1]}` : String(term || "").trim();
+};
+
+const ONLINE_PAYMENT_FEE_ID = "online_payment";
+
+const applyAllocationsToLedger = (ledger, allocations) => {
+  const byFee = new Map();
+  for (const allocation of allocations) {
+    if (allocation.feeId === UNALLOCATED_FEE_ID) continue;
+    byFee.set(
+      allocation.feeId,
+      round2((byFee.get(allocation.feeId) || 0) + Number(allocation.amountPaid || 0)),
+    );
+  }
+  const fees = (ledger.fees || []).map((fee) => {
+    const extra = byFee.get(fee.feeId) || 0;
+    if (!extra) return fee;
+    const openingPaidAmount = round2(Number(fee.openingPaidAmount || 0) + extra);
+    const amount = Number(fee.amount || 0);
+    const openingBalance = Math.max(0, round2(amount - openingPaidAmount));
+    const openingStatus =
+      openingPaidAmount <= 0 ? "Unpaid" : openingPaidAmount >= amount ? "Paid" : "Part-paid";
+    return { ...fee, openingPaidAmount, openingBalance, openingStatus };
+  });
+  const openingPaidAmount = round2(fees.reduce((s, f) => s + Number(f.openingPaidAmount || 0), 0));
+  const openingBalance = round2(fees.reduce((s, f) => s + Number(f.openingBalance || 0), 0));
+  const openingStatus =
+    openingPaidAmount <= 0 ? "Unpaid" : openingBalance <= 0 ? "Paid" : "Part-paid";
+  return { fees, openingPaidAmount, openingBalance, openingStatus };
+};
+
+const computeLedgerMutation = (ledger, allocations, paidByFee) => {
+  const fees = Array.isArray(ledger.fees) ? ledger.fees : [];
+  const feeMap = new Map(fees.map((f) => [f.feeId, f]));
+  const isReal = (id) => id !== ONLINE_PAYMENT_FEE_ID && id !== UNALLOCATED_FEE_ID && feeMap.has(id);
+  const total = round2(allocations.reduce((s, a) => s + Number(a.amountPaid || 0), 0));
+  if (total <= 0) return null;
+  const hasPlaceholder = allocations.some((a) => !isReal(a.feeId));
+  let applied;
+  if (!hasPlaceholder) {
+    const extras = new Map();
+    for (const allocation of allocations) {
+      extras.set(
+        allocation.feeId,
+        round2((extras.get(allocation.feeId) || 0) + Number(allocation.amountPaid || 0)),
+      );
+    }
+    applied = [];
+    for (const [feeId, amount] of extras) {
+      const fee = feeMap.get(feeId);
+      const owed = Math.max(
+        0,
+        round2(
+          Number(fee.amount || 0) -
+            Number(fee.openingPaidAmount || 0) -
+            Number(paidByFee.get(feeId) || 0),
+        ),
+      );
+      const take = Math.min(amount, owed);
+      if (take > 0) {
+        applied.push({ feeId, feeName: fee.feeName, amountPaid: take, isOverpayment: false });
+      }
+      const excess = round2(amount - owed);
+      if (excess > 0) {
+        applied.push({ feeId: UNALLOCATED_FEE_ID, feeName: "Unapplied credit", amountPaid: excess, isOverpayment: true });
+      }
+    }
+  } else {
+    const outstanding = fees
+      .filter((f) => f.historicalOnly !== true)
+      .map((f) => ({
+        feeId: f.feeId,
+        feeName: f.feeName,
+        amount: Number(f.amount || 0),
+        alreadyPaid: Number(paidByFee.get(f.feeId) || 0),
+        openingPaidAmount: Number(f.openingPaidAmount || 0),
+        historicalOnly: false,
+        priority: f.priority,
+        dueDate: f.dueDate,
+      }));
+    applied = allocate(total, outstanding, "priority").filter(
+      (a) => a.feeId !== ONLINE_PAYMENT_FEE_ID,
+    );
+  }
+  if (applied.length === 0) return null;
+  return applyAllocationsToLedger(ledger, applied);
+};
+
+const collectPaidByFee = (docs, { academicYear, term }) => {
+  const map = new Map();
+  const add = (feeId, amount) => {
+    if (!feeId || feeId === ONLINE_PAYMENT_FEE_ID || feeId === UNALLOCATED_FEE_ID) return;
+    map.set(feeId, round2((map.get(feeId) || 0) + amount));
+  };
+  for (const doc of docs) {
+    const p = (doc.data && doc.data()) || {};
+    if (String(p.academicYear) !== String(academicYear)) continue;
+    if (normalizeTerm(p.term) !== normalizeTerm(term)) continue;
+    if (p.isOpeningPayment === true) continue;
+    if (Array.isArray(p.allocations)) {
+      for (const allocation of p.allocations) {
+        add(String(allocation.feeId || ""), Number(allocation.amountPaid || 0));
+      }
+    } else if (p.feeId) {
+      add(String(p.feeId), Number(p.amountPaid || 0));
+    }
+  }
+  return map;
+};
 
 const normalizeDigits = (value) => String(value || "").replace(/\D/g, "");
 
@@ -167,6 +282,36 @@ export function parseVerifyAndRecordInput(rawBody) {
     allocations,
     totalPesewas,
   };
+}
+
+export function assertLifecycleAllowsAllocations({ settings, period, allocations }) {
+  const status = String(settings?.termStatus || "active");
+  if (status !== "closed") return { status };
+  if (!period) {
+    throw new PaymentVerificationError(
+      "LIFECYCLE_CLOSED",
+      "The term is closed and no closed period is available.",
+      409,
+    );
+  }
+  const periodYear = String(period.academicYear || "").trim();
+  const periodTerm = String(period.term || "")
+    .trim()
+    .replace(/^Term\s*/i, "Term ");
+  for (const allocation of allocations || []) {
+    const year = String(allocation?.academicYear || "").trim();
+    const term = String(allocation?.term || "")
+      .trim()
+      .replace(/^Term\s*/i, "Term ");
+    if (year !== periodYear || term !== periodTerm) {
+      throw new PaymentVerificationError(
+        "ALLOCATION_PERIOD_MISMATCH",
+        "Allocations must target the closed term.",
+        409,
+      );
+    }
+  }
+  return { status };
 }
 
 export function createPaymentVerificationService({
@@ -427,6 +572,39 @@ const verifyAndRecordPayment = async (caller, rawBody) => {
       const { studentData } = await loadStudentAndSchool(input);
       await assertCallerAuthorized(caller, input, studentData);
 
+      // Lifecycle gate: while a term is closed, online payments may only target
+      // the closed period. The school, student and period are server-resolved;
+      // client-supplied term/academicYear values are validated, never trusted.
+      const lifecycleSettingsSnap = await db
+        .collection("settings")
+        .doc(input.schoolId)
+        .get()
+        .catch(() => null);
+      const lifecycleSettings =
+        lifecycleSettingsSnap && lifecycleSettingsSnap.exists
+          ? lifecycleSettingsSnap.data() || {}
+          : {};
+      let closedPeriod = null;
+      if (
+        String(lifecycleSettings.termStatus || "active") === "closed" &&
+        lifecycleSettings.closedPeriodId
+      ) {
+        const periodSnap = await db
+          .collection("schools")
+          .doc(input.schoolId)
+          .collection("academicPeriods")
+          .doc(lifecycleSettings.closedPeriodId)
+          .get()
+          .catch(() => null);
+        closedPeriod =
+          periodSnap && periodSnap.exists ? periodSnap.data() || null : null;
+      }
+      assertLifecycleAllowsAllocations({
+        settings: lifecycleSettings,
+        period: closedPeriod,
+        allocations: input.allocations,
+      });
+
       const transaction = await verifyWithPaystack(input.reference);
       const verifiedPesewas = assertTransactionUsable(transaction, input);
 
@@ -454,6 +632,139 @@ const verifyAndRecordPayment = async (caller, rawBody) => {
       } else {
         alternatePaymentsCol = db.collection(`schools/${input.schoolId}/payments`);
       }
+
+      const buildLedgerCredits = async (tx) => {
+        const v2 = String(settings.financeVersion || "") === "v2";
+        const canonicalLedgerCol = v2
+          ? `schools/${input.schoolId}/feeLedgers`
+          : "student_ledgers";
+        const alternateLedgerCol = v2
+          ? "student_ledgers"
+          : `schools/${input.schoolId}/feeLedgers`;
+
+        const groups = new Map();
+        for (const allocation of input.allocations) {
+          const year = String(allocation.academicYear);
+          const term = normalizeTerm(allocation.term);
+          if (!groups.has(year)) groups.set(year, new Map());
+          if (!groups.get(year).has(term)) groups.get(year).set(term, []);
+          groups.get(year).get(term).push(allocation);
+        }
+
+        const updates = [];
+        for (const [year, termMap] of groups) {
+          for (const [term, allocations] of termMap) {
+            const findLedger = async (colPath) => {
+              const snap = await db
+                .collection(colPath)
+                .where("studentId", "==", input.studentId)
+                .get()
+                .catch(() => ({ docs: [] }));
+              return (
+                snap.docs.find(
+                  (doc) =>
+                    String(doc.data().academicYear) === String(year) &&
+                    normalizeTerm(doc.data().term) === term,
+                ) || null
+              );
+            };
+            let ledgerDoc = await findLedger(canonicalLedgerCol);
+            const ledgerCol = ledgerDoc ? canonicalLedgerCol : alternateLedgerCol;
+            if (!ledgerDoc) ledgerDoc = await findLedger(alternateLedgerCol);
+            if (!ledgerDoc) continue;
+
+            const ledgerRef = db.collection(ledgerCol).doc(ledgerDoc.id);
+            const ledgerSnap = await tx.get(ledgerRef);
+            if (!ledgerSnap.exists) continue;
+            const ledger = ledgerSnap.data() || {};
+
+            const seen = new Set();
+            const paidDocs = [];
+            for (const col of [activePaymentsCol, alternatePaymentsCol]) {
+              const snap = await col
+                .where("studentId", "==", input.studentId)
+                .get()
+                .catch(() => ({ docs: [] }));
+              for (const doc of snap.docs) {
+                if (seen.has(doc.id)) continue;
+                seen.add(doc.id);
+                paidDocs.push(doc);
+              }
+            }
+            const paidByFee = collectPaidByFee(paidDocs, { academicYear: year, term });
+
+            // Server-side allocation validation (W3): every client-supplied
+            // feeId must correspond to a real, non-historical, outstanding
+            // obligation in this ledger. A payment may either select specific
+            // fees (each validated) or use the automatic-allocation
+            // placeholder ("online_payment" or UNALLOCATED_FEE_ID) — never
+            // a mix.
+            const isPlaceholderAllocation = (a) =>
+              a.feeId === ONLINE_PAYMENT_FEE_ID || a.feeId === UNALLOCATED_FEE_ID;
+            const hasPlaceholder = allocations.some((a) => isPlaceholderAllocation(a));
+            const hasSelected = allocations.some((a) => !isPlaceholderAllocation(a));
+            if (hasPlaceholder && hasSelected) {
+              throw new PaymentVerificationError(
+                "INVALID_ALLOCATION",
+                "A payment may not combine specific fee selection with automatic allocation.",
+                400,
+              );
+            }
+            if (hasSelected) {
+              const ledgerFeeMap = new Map(
+                (ledger.fees || []).map((f) => [f.feeId, f]),
+              );
+              for (const allocation of allocations) {
+                if (isPlaceholderAllocation(allocation)) continue;
+                const fee = ledgerFeeMap.get(allocation.feeId);
+                if (!fee) {
+                  throw new PaymentVerificationError(
+                    "FEE_NOT_FOUND",
+                    "The selected fee does not exist for this student's term.",
+                    409,
+                  );
+                }
+                if (fee.historicalOnly === true) {
+                  throw new PaymentVerificationError(
+                    "FEE_NOT_ELIGIBLE",
+                    "The selected fee is a historical obligation and cannot receive new payments.",
+                    409,
+                  );
+                }
+                const owed = Math.max(
+                  0,
+                  round2(
+                    Number(fee.amount || 0) -
+                      Number(fee.openingPaidAmount || 0) -
+                      Number(paidByFee.get(allocation.feeId) || 0),
+                  ),
+                );
+                if (owed <= 0) {
+                  throw new PaymentVerificationError(
+                    "FEE_ALREADY_PAID",
+                    "The selected fee is already fully paid.",
+                    409,
+                  );
+                }
+              }
+            }
+
+            const mutation = computeLedgerMutation(ledger, allocations, paidByFee);
+            if (!mutation) continue;
+            updates.push({
+              ref: ledgerRef,
+              data: {
+                fees: mutation.fees,
+                openingPaidAmount: mutation.openingPaidAmount,
+                openingBalance: mutation.openingBalance,
+                openingStatus: mutation.openingStatus,
+                updatedAt: now(),
+              },
+            });
+          }
+        }
+        return updates;
+      };
 
       // Reference to the payment request document
       const paymentRequestsCollection = db.collection("paymentRequests");
@@ -563,6 +874,8 @@ const verifyAndRecordPayment = async (caller, rawBody) => {
 
           // Case 2: No existing allocation documents -> create request and allocations
           if (existingAllocationDocs.length === 0) {
+            const ledgerUpdates = await buildLedgerCredits(tx);
+
             // Create request document (create-only)
             const requestRecord = {
               fingerprint,
@@ -589,6 +902,11 @@ const verifyAndRecordPayment = async (caller, rawBody) => {
               });
               tx.create(docRef, paymentDoc);
               recorded.push(paymentDoc);
+            }
+
+            // Credit the authoritative ledger(s) for these allocations (atomic, create-only).
+            for (const update of ledgerUpdates) {
+              tx.update(update.ref, update.data);
             }
 
             return {

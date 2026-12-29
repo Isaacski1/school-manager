@@ -1211,4 +1211,61 @@ export async function checkSchoolTermRollover(): Promise<{
   });
 }
 
+export const MANUAL_PAYMENT_ENDPOINT = "/api/schools/payments/manual";
+
+export interface ManualPaymentRequest {
+  studentId: string;
+  amountPaid: number;
+  paymentMethod: string;
+  reference?: string;
+  notes?: string;
+  paymentDate?: string;
+  idempotencyKey: string;
+  feeId?: string;
+  strategy?: "priority" | "dueDate" | "alphabetical";
+}
+
+export interface ManualPaymentAllocation {
+  feeId: string;
+  feeName: string;
+  amountPaid: number;
+  isOverpayment: boolean;
+}
+
+export interface ManualPaymentResponse {
+  success: boolean;
+  paymentId: string;
+  amountPaid: number;
+  allocations: ManualPaymentAllocation[];
+  balance: number;
+  term: string;
+  academicYear: string;
+  idempotent: boolean;
+}
+
+export function buildManualPaymentBody(
+  payload: ManualPaymentRequest,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    studentId: payload.studentId,
+    amountPaid: payload.amountPaid,
+    paymentMethod: payload.paymentMethod,
+    idempotencyKey: payload.idempotencyKey,
+  };
+  if (payload.reference !== undefined) body.reference = payload.reference;
+  if (payload.notes !== undefined) body.notes = payload.notes;
+  if (payload.paymentDate !== undefined) body.paymentDate = payload.paymentDate;
+  if (payload.feeId !== undefined) body.feeId = payload.feeId;
+  if (payload.strategy !== undefined) body.strategy = payload.strategy;
+  return body;
+}
+
+export async function recordManualPayment(
+  payload: ManualPaymentRequest,
+): Promise<ManualPaymentResponse> {
+  return apiRequest<ManualPaymentResponse>(MANUAL_PAYMENT_ENDPOINT, {
+    body: buildManualPaymentBody(payload),
+  });
+}
+
 export { BACKEND_URL };

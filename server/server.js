@@ -13,6 +13,7 @@ import {
   createTermRolloverService,
   TERM_ROLLOVER_INTERVAL_MS,
 } from "./termRollover.js";
+import { createManualPaymentService } from "./manualPayment.js";
 import {
   loadCarryForwardReview,
   publishCarryForwardReview,
@@ -994,6 +995,12 @@ try {
   }
 
   const termRolloverService = createTermRolloverService({
+    db: admin.firestore(),
+    FieldValue: admin.firestore.FieldValue,
+    Timestamp: admin.firestore.Timestamp,
+    });
+
+  const manualPaymentService = createManualPaymentService({
     db: admin.firestore(),
     FieldValue: admin.firestore.FieldValue,
     Timestamp: admin.firestore.Timestamp,
@@ -17793,6 +17800,39 @@ server.on("listening", async () => {
     console.warn("[WhatsAppRetryWorker] Failed to start:", err?.message || err);
   }
 });
+
+const resolveLifecycleCaller = (req) => ({
+  uid: req.user?.uid,
+  role: req.callerDoc?.role,
+  schoolId: req.callerDoc?.schoolId,
+});
+
+app.post(
+  "/api/schools/payments/manual",
+  authLimiter,
+  authMiddleware,
+  schoolAdminMiddleware,
+  async (req, res) => {
+    try {
+      const result = await manualPaymentService.recordManualPayment({
+        caller: resolveLifecycleCaller(req),
+        body: req.body || {},
+      });
+      return res.json({ success: true, ...result });
+    } catch (error) {
+      if (error?.code && error?.httpStatus) {
+        return res.status(error.httpStatus).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+      console.error("[ManualPayment] route failed:", error?.message || error);
+      return res
+        .status(500)
+        .json({ error: "The payment could not be recorded.", code: "UNEXPECTED_ERROR" });
+    }
+  },
+);
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
